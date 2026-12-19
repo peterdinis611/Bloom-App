@@ -7,6 +7,9 @@ import {
   splitSegmentAt,
   updateSegment,
   MAX_SEGMENTS,
+  duplicateSegment,
+  keepOnlySegment,
+  splitSegmentsAtTimes,
 } from "@/lib/editorSegments"
 
 describe("editorSegments", () => {
@@ -67,5 +70,26 @@ describe("editorSegments", () => {
       segs = next
     }
     expect(segs.length).toBeLessThanOrEqual(MAX_SEGMENTS)
+  })
+
+  it("duplicates the active part", () => {
+    expect(duplicateSegment([{ start: 0, end: 4 }], 0)).toEqual([
+      { start: 0, end: 4 },
+      { start: 0, end: 4 },
+    ])
+  })
+
+  it("keeps only the selected part", () => {
+    expect(keepOnlySegment([{ start: 0, end: 3 }, { start: 5, end: 9 }], 1)).toEqual([
+      { start: 5, end: 9 },
+    ])
+  })
+
+  it("splits at chapter marks", () => {
+    expect(splitSegmentsAtTimes([{ start: 0, end: 10 }], [3, 7])).toEqual([
+      { start: 0, end: 3 },
+      { start: 3, end: 7 },
+      { start: 7, end: 10 },
+    ])
   })
 })

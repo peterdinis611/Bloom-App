@@ -46,4 +46,8 @@ export interface OptimizeOptions {
   fade_in_secs?: number
   fade_out_secs?: number
   volume?: number
+  reverse?: boolean
+  brightness?: number
+  contrast?: number
+  saturation?: number
 }

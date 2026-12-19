@@ -140,6 +140,8 @@ pub(crate) fn can_stream_copy(opts: &OptimizeOptions, info: &VideoInfo) -> bool 
         && !has_geometry_transform(opts)
         && !has_fades(opts)
         && !volume_changed(opts)
+        && !opts.reverse
+        && !has_color_adjust(opts)
         && opts.keep_ranges.len() <= 1
         && is_h264_codec(&info.codec)
 }
@@ -288,6 +290,8 @@ pub(crate) fn can_copy_audio(opts: &OptimizeOptions, info: &VideoInfo, speed: f6
         && !opts.normalize_audio
         && !volume_changed(opts)
         && effective_speed(speed) == 1.0
+        && !opts.reverse
+        && !has_fades(opts)
         && is_mp4_family(&opts.format)
         && opts.keep_ranges.len() <= 1
 }
@@ -450,7 +454,7 @@ pub(crate) fn build_args(
         a.extend(["-map".into(), "[outv]".into()]);
         if use_audio {
             let mut af: Vec<String> = Vec::new();
-            append_audio_filters(&mut af, opts, speed);
+            append_audio_filters(&mut af, opts, speed, trim_duration(opts));
             if af.is_empty() {
                 a.extend(["-map".into(), "[ac]".into()]);
             } else {
@@ -469,7 +473,7 @@ pub(crate) fn build_args(
 
         if use_audio && !copy_audio {
             let mut af: Vec<String> = Vec::new();
-            append_audio_filters(&mut af, opts, speed);
+            append_audio_filters(&mut af, opts, speed, trim_duration(opts));
             if !af.is_empty() {
                 a.push("-af".into());
                 a.push(af.join(","));

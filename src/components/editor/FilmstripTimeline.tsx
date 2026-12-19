@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { fileSrc, formatDurationSecs } from "@/hooks/useBloomBackend"
 import type { EditorSegment } from "@/lib/editorSegments"
 import { segmentDuration, totalSegmentsDuration } from "@/lib/editorSegments"
+import { discardedRanges } from "@/lib/editorPlayback"
 
 interface FilmstripTimelineProps {
   duration: number
@@ -23,6 +24,8 @@ interface FilmstripTimelineProps {
   clickTimes?: number[]
   /** Normalized 0–1 peak buckets for a quiet waveform strip. */
   peaks?: number[]
+  onEditStart?: () => void
+  zoom?: number
 }
 
 export function FilmstripTimeline({
@@ -39,6 +42,8 @@ export function FilmstripTimeline({
   onChangeSegment,
   clickTimes,
   peaks,
+  onEditStart,
+  zoom = 1,
 }: FilmstripTimelineProps) {
   const sk = useMessages()
   const trackRef = useRef<HTMLDivElement>(null)
@@ -46,11 +51,13 @@ export function FilmstripTimeline({
 
   const ranges = segments ?? (start !== undefined && end !== undefined ? [{ start, end }] : [])
   const active = ranges[activeSegment] ?? ranges[0]
+  const gaps = discardedRanges(ranges, duration)
 
   const drag = (kind: "start" | "end" | "seek") => (e: React.PointerEvent) => {
     e.preventDefault()
     const track = trackRef.current
     if (!track || duration <= 0) return
+    if (kind === "start" || kind === "end") onEditStart?.()
 
     const move = (ev: PointerEvent) => {
       const rect = track.getBoundingClientRect()
@@ -87,7 +94,8 @@ export function FilmstripTimeline({
     : segmentDuration({ start: summaryStart, end: summaryEnd })
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2 overflow-x-auto">
+      <div className="min-w-full" style={{ width: `${Math.max(1, zoom) * 100}%` }}>
       <div className="overflow-hidden rounded-xl border border-border/50 bg-secondary/40">
         <div className="flex h-14">
           {loading ? (
@@ -118,6 +126,13 @@ export function FilmstripTimeline({
       )}
 
       <div ref={trackRef} className="relative h-10 cursor-pointer rounded-xl bg-secondary" onPointerDown={drag("seek")}>
+        {gaps.map((gap, i) => (
+          <div
+            key={`gap-${gap.start}-${gap.end}-${i}`}
+            className="absolute inset-y-1 rounded-md bg-[repeating-linear-gradient(-45deg,transparent,transparent_3px,rgba(0,0,0,0.18)_3px,rgba(0,0,0,0.18)_6px)]"
+            style={{ left: `${pct(gap.start)}%`, right: `${100 - pct(gap.end)}%` }}
+          />
+        ))}
         {ranges.map((seg, i) => (
           <div
             key={`${seg.start}-${seg.end}-${i}`}
@@ -171,6 +186,7 @@ export function FilmstripTimeline({
         <span>{formatDurationSecs(summaryStart)}</span>
         <span className="text-foreground">{formatDurationSecs(summaryLen)}</span>
         <span>{formatDurationSecs(summaryEnd)}</span>
+      </div>
       </div>
     </div>
   )

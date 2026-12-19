@@ -91,7 +91,11 @@ Spustíte cez **Upraviť** v knižnici. Postup v troch krokoch:
 - Filmstrip s miniatúrami z ffmpeg
 - Úchyty začiatku/konca alebo polia **Začiatok / Koniec** (`mm:ss.ms`)
 - **Nastaviť začiatok / koniec** — nastaví bod podľa playheadu (I/O)
-- **Rozdeliť tu** — až 3 segmenty; export každého zvlášť alebo spojiť
+- **Rozdeliť tu** — až 16 častí; predvolene sa spoja do jedného výstupu
+- **Náhľad strihu** — prehrávanie preskočí vystrihnuté časti
+- **Späť / Znova** a skratky I, O, S, Delete, medzerník, ⌘Z
+- **Duplikovať / Ponechať len túto / Rezať podľa kapitol**
+- Priblíženie osi 1×–4× · slučka strihu · titulok pri playheade
 - **Crop** — priestorový výrez rámčekom na náhľade
 
 ### 3. Export
@@ -100,7 +104,7 @@ Spustíte cez **Upraviť** v knižnici. Postup v troch krokoch:
 - Predvolby berie z **Nastavenia → Predvolby exportu**
 - **Uložiť kópiu** vs **Nahradiť originál** (nahradenie len MP4)
 - Titulky: cesta k `.srt` alebo manuálne textové karty (max. 2)
-- Voliteľne: **Čistý hlas** (odstránenie šumu), normalizácia zvuku, video šum, HEVC, bez zvuku
+- Voliteľne: **Čistý hlas**, normalizácia, video šum, HEVC, bez zvuku, **pozadu**, jas/kontrast/sýtosť, spomalenie 0,5× / 0,75×
 - **Export zvuku** — WAV vedľa videa; **Preskočiť ticho** — nechá len rečové úseky
 - Waveform strip nad timeline (z ffmpeg peaks)
 - Odhad veľkosti a dĺžky; pri orezaní H.264 MP4/MOV/M4V môže byť **rýchly export (stream copy)**
@@ -117,8 +121,8 @@ Po spustení sa úloha pridá do **Fronty exportov** v sidebar-e — modal sa za
 
 ### Príklad: tri klipy
 
-1. V Oreze dva rezy (**Rozdeliť tu**) → max. 3 segmenty.
-2. **Samostatné časti** → tri úlohy vo fronte, alebo **Spojiť** → jeden výstup.
+1. V Oreze dva rezy (**Rozdeliť tu**) → až 16 častí.
+2. Predvolene **Spojiť** → jeden výstup, alebo **Samostatné časti** → tri úlohy vo fronte.
 
 ## Fronta exportov
 

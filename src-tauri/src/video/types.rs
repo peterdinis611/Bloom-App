@@ -116,6 +116,18 @@ pub struct OptimizeOptions {
     /// Linear volume gain (1.0 = unchanged). Clamped ~0.05–4.0 at encode time.
     #[serde(default = "default_volume")]
     pub volume: f64,
+    /// Play the exported clip backwards.
+    #[serde(default)]
+    pub reverse: bool,
+    /// ffmpeg eq brightness, roughly -0.4…0.4 (0 = unchanged).
+    #[serde(default)]
+    pub brightness: f64,
+    /// ffmpeg eq contrast (1 = unchanged).
+    #[serde(default = "default_one")]
+    pub contrast: f64,
+    /// ffmpeg eq saturation (1 = unchanged).
+    #[serde(default = "default_one")]
+    pub saturation: f64,
 }
 
 pub(crate) fn default_true() -> bool {
@@ -123,6 +135,10 @@ pub(crate) fn default_true() -> bool {
 }
 
 pub(crate) fn default_speed() -> f64 {
+    1.0
+}
+
+pub(crate) fn default_one() -> f64 {
     1.0
 }
 
@@ -149,6 +165,36 @@ pub(crate) fn has_geometry_transform(opts: &OptimizeOptions) -> bool {
     opts.flip_h || opts.flip_v || matches!(opts.rotate, 90 | 180 | 270)
 }
 
+pub(crate) fn effective_brightness(v: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(-0.4, 0.4)
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn effective_contrast(v: f64) -> f64 {
+    if v.is_finite() && v > 0.05 {
+        v.clamp(0.5, 1.8)
+    } else {
+        1.0
+    }
+}
+
+pub(crate) fn effective_saturation(v: f64) -> f64 {
+    if v.is_finite() && v >= 0.0 {
+        v.clamp(0.0, 2.0)
+    } else {
+        1.0
+    }
+}
+
+pub(crate) fn has_color_adjust(opts: &OptimizeOptions) -> bool {
+    effective_brightness(opts.brightness).abs() > 0.01
+        || (effective_contrast(opts.contrast) - 1.0).abs() > 0.01
+        || (effective_saturation(opts.saturation) - 1.0).abs() > 0.01
+}
+
 pub(crate) fn has_fades(opts: &OptimizeOptions) -> bool {
     effective_fade(opts.fade_in_secs) > 0.0 || effective_fade(opts.fade_out_secs) > 0.0
 }
@@ -173,7 +219,11 @@ pub(crate) fn build_atempo_chain(speed: f64) -> String {
         filters.push("atempo=2.0".into());
         remaining /= 2.0;
     }
-    if remaining > 1.001 {
+    while remaining < 0.5 - 0.001 {
+        filters.push("atempo=0.5".into());
+        remaining /= 0.5;
+    }
+    if remaining > 1.001 || remaining < 0.999 {
         filters.push(format!("atempo={remaining:.4}"));
     }
     filters.join(",")

@@ -12,7 +12,7 @@ export interface EditorCrop {
 }
 
 /** Mirrored from Rust `export_plan` — encode validation is the source of truth. */
-export const MAX_SEGMENTS = 8
+export const MAX_SEGMENTS = 16
 export const MIN_SEGMENT_SECS = 0.5
 export const MIN_CROP = 0.05
 export const MIN_SPEECH_SECS = 0.25
@@ -69,7 +69,7 @@ export function splitSegmentAt(
   index: number,
   time: number,
 ): EditorSegment[] | null {
-  if (segments.length >= MAX_SEGMENTS) return null
+  if (segments.length >= exportLimits().maxSegments) return null
   const seg = segments[index]
   if (!seg) return null
   if (time <= seg.start + MIN_SEGMENT_SECS || time >= seg.end - MIN_SEGMENT_SECS) return null
@@ -101,7 +101,7 @@ export function cutOutRange(
       result.push({ start: cutE, end: seg.end })
     }
   }
-  if (result.length === 0 || result.length > MAX_SEGMENTS) return null
+  if (result.length === 0 || result.length > exportLimits().maxSegments) return null
   return result
 }
 
@@ -142,6 +142,36 @@ export function updateSegment(
     s = Math.max(minStart, e - MIN_SEGMENT_SECS)
   }
   return segments.map((item, i) => (i === index ? { start: s, end: e } : item))
+}
+
+export function duplicateSegment(segments: EditorSegment[], index: number): EditorSegment[] | null {
+  if (segments.length >= exportLimits().maxSegments) return null
+  const seg = segments[index]
+  if (!seg) return null
+  const next = [...segments]
+  next.splice(index + 1, 0, { start: seg.start, end: seg.end })
+  return next
+}
+
+export function keepOnlySegment(segments: EditorSegment[], index: number): EditorSegment[] {
+  const seg = segments[index]
+  return seg ? [{ start: seg.start, end: seg.end }] : segments
+}
+
+/** Split every keep-range at the given source times (chapter marks, etc.). */
+export function splitSegmentsAtTimes(segments: EditorSegment[], times: number[]): EditorSegment[] {
+  let next = segments.map((seg) => ({ ...seg }))
+  const marks = [...times].filter((t) => Number.isFinite(t)).sort((a, b) => a - b)
+  for (const time of marks) {
+    if (next.length >= exportLimits().maxSegments) break
+    const index = next.findIndex(
+      (seg) => time > seg.start + MIN_SEGMENT_SECS && time < seg.end - MIN_SEGMENT_SECS,
+    )
+    if (index < 0) continue
+    const split = splitSegmentAt(next, index, time)
+    if (split) next = split
+  }
+  return next
 }
 
 export function mergeSegment(segments: EditorSegment[], index: number): EditorSegment[] {

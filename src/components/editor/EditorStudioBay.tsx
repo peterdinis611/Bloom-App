@@ -54,6 +54,10 @@ interface EditorStudioBayProps {
   flipH: boolean
   flipV: boolean
   rotate: RotateDeg
+  reverse: boolean
+  brightness: number
+  contrast: number
+  saturation: number
   fadeIn: number
   fadeOut: number
   volume: number
@@ -65,6 +69,11 @@ interface EditorStudioBayProps {
   onToggleFlipH: () => void
   onToggleFlipV: () => void
   onRotate: (deg: RotateDeg) => void
+  onToggleReverse: () => void
+  onBrightness: (v: number) => void
+  onContrast: (v: number) => void
+  onSaturation: (v: number) => void
+  onResetColor: () => void
   onFadeIn: (secs: number) => void
   onFadeOut: (secs: number) => void
   onVolume: (v: number) => void
@@ -109,6 +118,10 @@ export function EditorStudioBay({
   flipH,
   flipV,
   rotate,
+  reverse,
+  brightness,
+  contrast,
+  saturation,
   fadeIn,
   fadeOut,
   volume,
@@ -120,6 +133,11 @@ export function EditorStudioBay({
   onToggleFlipH,
   onToggleFlipV,
   onRotate,
+  onToggleReverse,
+  onBrightness,
+  onContrast,
+  onSaturation,
+  onResetColor,
   onFadeIn,
   onFadeOut,
   onVolume,
@@ -334,6 +352,56 @@ export function EditorStudioBay({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={onToggleReverse}
+            className={cn(
+              "mt-2.5 w-full rounded-lg border px-2.5 py-2 text-left text-[11px] font-semibold transition-colors",
+              reverse
+                ? "border-primary/40 bg-primary/12 text-foreground"
+                : "border-border/50 bg-background text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {sk.editor.transform.reverse}
+          </button>
+        </section>
+
+        <section className="rounded-xl border border-border/40 bg-background/40 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70">
+              {sk.editor.color}
+            </div>
+            <button
+              type="button"
+              onClick={onResetColor}
+              className="text-[10px] font-semibold text-muted-foreground hover:text-foreground"
+            >
+              {sk.editor.colorReset}
+            </button>
+          </div>
+          {(
+            [
+              [sk.editor.brightness, brightness, -0.3, 0.3, 0.02, onBrightness],
+              [sk.editor.contrast, contrast, 0.6, 1.6, 0.05, onContrast],
+              [sk.editor.saturation, saturation, 0, 2, 0.05, onSaturation],
+            ] as const
+          ).map(([label, value, min, max, step, onChange]) => (
+            <label key={label} className="mb-2 block last:mb-0">
+              <span className="mb-1 flex justify-between text-[10px] font-semibold text-muted-foreground">
+                {label}
+                <span className="font-mono tabular-nums text-foreground">{value.toFixed(2)}</span>
+              </span>
+              <input
+                type="range"
+                min={min}
+                max={max}
+                step={step}
+                value={value}
+                onChange={(e) => onChange(Number(e.target.value))}
+                className="w-full accent-[var(--primary)]"
+              />
+            </label>
+          ))}
         </section>
 
         {/* Fade + volume */}

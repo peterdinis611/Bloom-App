@@ -1,5 +1,6 @@
 use super::types::{
-    build_atempo_chain, effective_fade, effective_speed, effective_volume, has_fades,
+    build_atempo_chain, effective_brightness, effective_contrast, effective_fade,
+    effective_saturation, effective_speed, effective_volume, has_color_adjust, has_fades,
     has_geometry_transform, volume_changed, OptimizeOptions, SubtitleCard,
 };
 
@@ -97,11 +98,27 @@ pub(crate) fn append_video_filters(
     if opts.denoise && format != "gif" {
         vf.push(denoise_filter(&opts.preset).into());
     }
+    if has_color_adjust(opts) {
+        vf.push(format!(
+            "eq=brightness={:.3}:contrast={:.3}:saturation={:.3}",
+            effective_brightness(opts.brightness),
+            effective_contrast(opts.contrast),
+            effective_saturation(opts.saturation),
+        ));
+    }
     append_fade_filters(vf, opts, out_duration);
     vf.extend(subtitle_drawtext_filters(opts));
+    if opts.reverse {
+        vf.push("reverse".into());
+    }
 }
 
-pub(crate) fn append_audio_filters(af: &mut Vec<String>, opts: &OptimizeOptions, speed: f64) {
+pub(crate) fn append_audio_filters(
+    af: &mut Vec<String>,
+    opts: &OptimizeOptions,
+    speed: f64,
+    out_duration: Option<f64>,
+) {
     if opts.denoise_audio {
         // Cut rumble, FFT-denoise stationary hiss/fans, then a soft speech shelf.
         af.push("highpass=f=80".into());
@@ -120,6 +137,21 @@ pub(crate) fn append_audio_filters(af: &mut Vec<String>, opts: &OptimizeOptions,
         if !tempo.is_empty() {
             af.push(tempo);
         }
+    }
+    let fade_in = effective_fade(opts.fade_in_secs);
+    let fade_out = effective_fade(opts.fade_out_secs);
+    if fade_in > 0.0 {
+        af.push(format!("afade=t=in:st=0:d={fade_in:.2}"));
+    }
+    if fade_out > 0.0 {
+        if let Some(dur) = out_duration {
+            let timeline = (dur / speed.max(0.05)).max(0.05);
+            let st = (timeline - fade_out).max(0.0);
+            af.push(format!("afade=t=out:st={st:.2}:d={fade_out:.2}"));
+        }
+    }
+    if opts.reverse {
+        af.push("areverse".into());
     }
 }
 

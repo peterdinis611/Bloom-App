@@ -6,7 +6,7 @@ use crate::error::{coded, codes};
 use crate::util::sanitize_folder_name;
 use crate::video::{OptimizeOptions, TimeRange};
 
-pub const MAX_SEGMENTS: usize = 8;
+pub const MAX_SEGMENTS: usize = 16;
 pub const MIN_SEGMENT_SECS: f64 = 0.5;
 pub const MIN_CROP: f64 = 0.05;
 pub const MIN_SPEECH_SECS: f64 = 0.25;
@@ -205,6 +205,10 @@ mod tests {
             fade_in_secs: 0.0,
             fade_out_secs: 0.0,
             volume: 1.0,
+            reverse: false,
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
         }
     }
 

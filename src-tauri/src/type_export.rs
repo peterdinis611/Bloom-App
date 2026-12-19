@@ -50,6 +50,10 @@ export interface OptimizeOptions {
   fade_in_secs?: number
   fade_out_secs?: number
   volume?: number
+  reverse?: boolean
+  brightness?: number
+  contrast?: number
+  saturation?: number
 }
 "#;
 
@@ -89,6 +93,10 @@ pub fn optimize_options_field_names() -> Vec<&'static str> {
         "fade_in_secs",
         "fade_out_secs",
         "volume",
+        "reverse",
+        "brightness",
+        "contrast",
+        "saturation",
     ]
 }
 
@@ -131,6 +139,10 @@ mod tests {
             fade_in_secs: 0.0,
             fade_out_secs: 0.0,
             volume: 1.0,
+            reverse: false,
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
         }
     }
 

@@ -44,6 +44,10 @@ fn opts(preset: &str, resolution: &str, format: &str) -> OptimizeOptions {
         fade_in_secs: 0.0,
         fade_out_secs: 0.0,
         volume: 1.0,
+        reverse: false,
+        brightness: 0.0,
+        contrast: 1.0,
+        saturation: 1.0,
     }
 }
 
@@ -346,6 +350,26 @@ fn build_args_speed_applies_setpts_and_atempo() {
     let args = build_args(&o, "/tmp/in.mp4", "/tmp/out.mp4", &info, false, false, false);
     assert!(args.iter().any(|a| a.contains("setpts=PTS/2")));
     assert!(args.iter().any(|a| a.contains("atempo=2.0000")));
+}
+
+#[test]
+fn build_args_reverse_and_color_and_slowmo() {
+    let mut o = opts("medium", "720p", "mp4");
+    o.reverse = true;
+    o.brightness = 0.1;
+    o.contrast = 1.2;
+    o.saturation = 0.8;
+    o.speed = 0.5;
+    o.fade_in_secs = 0.4;
+    let info = sample_info();
+    let args = build_args(&o, "/tmp/in.mp4", "/tmp/out.mp4", &info, false, false, false);
+    let joined = args.join(" ");
+    assert!(joined.contains("reverse"));
+    assert!(joined.contains("areverse"));
+    assert!(joined.contains("eq=brightness=0.100:contrast=1.200:saturation=0.800"));
+    assert!(joined.contains("setpts=PTS/0.5"));
+    assert!(joined.contains("atempo=0.5000"));
+    assert!(joined.contains("afade=t=in"));
 }
 
 #[test]

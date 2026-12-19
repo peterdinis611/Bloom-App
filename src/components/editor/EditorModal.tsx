@@ -11,6 +11,12 @@ import {
   Trash2,
   Crop,
   ArrowLeftRight,
+  Undo2,
+  Redo2,
+  Play,
+  Copy,
+  Repeat,
+  Type,
 } from "lucide-react"
 import { useCloseOnEscape } from "@/hooks/useCloseOnEscape"
 import { cn } from "@/lib/utils"
@@ -24,13 +30,16 @@ import {
   cutOutRange,
   defaultSegments,
   deleteSegment,
+  duplicateSegment,
+  exportLimits,
   isFullFrameCrop,
-  MAX_SEGMENTS,
+  keepOnlySegment,
   MIN_SPEECH_SECS,
   mergeSegment,
   moveSegment,
   segmentDuration,
   splitSegmentAt,
+  splitSegmentsAtTimes,
   totalSegmentsDuration,
   updateSegment,
   type CropAspectId,
@@ -75,6 +84,7 @@ import { useToast } from "@/hooks/useToast"
 import { localizeError } from "@/lib/i18n/localizeError"
 import { clearEditorDraft, loadEditorDraft, saveEditorDraft } from "@/lib/editorDraft"
 import { chaptersToSubtitleCards, chaptersToYouTube } from "@/lib/editorChapters"
+import { advanceJumpCut, nearestKeepTime } from "@/lib/editorPlayback"
 
 type Step = "preview" | "trim" | "export" | "queued"
 type SaveMode = "copy" | "replace"
@@ -178,7 +188,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
   const [duration, setDuration] = useState(entry.meta.duration_secs)
   const [segments, setSegments] = useState<EditorSegment[]>(() => defaultSegments(entry.meta.duration_secs))
   const [activeSegment, setActiveSegment] = useState(0)
-  const [partsMode, setPartsMode] = useState<PartsMode>("separate")
+  const [partsMode, setPartsMode] = useState<PartsMode>("join")
   const [crop, setCrop] = useState<EditorCrop | null>(null)
   const [cropMode, setCropMode] = useState(false)
   const [playhead, setPlayhead] = useState(0)
@@ -212,6 +222,14 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
   const [flipH, setFlipH] = useState(false)
   const [flipV, setFlipV] = useState(false)
   const [rotate, setRotate] = useState<RotateDeg>(0)
+  const [reverse, setReverse] = useState(false)
+  const [brightness, setBrightness] = useState(0)
+  const [contrast, setContrast] = useState(1)
+  const [saturation, setSaturation] = useState(1)
+  const [timelineZoom, setTimelineZoom] = useState(1)
+  const [loopCut, setLoopCut] = useState(false)
+  const loopCutRef = useRef(false)
+  loopCutRef.current = loopCut
   const [fadeIn, setFadeIn] = useState(0)
   const [fadeOut, setFadeOut] = useState(0)
   const [volume, setVolume] = useState(1)
@@ -225,12 +243,28 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
   const [peaks, setPeaks] = useState<number[]>([])
   const [audioBusy, setAudioBusy] = useState(false)
   const draftLoadedRef = useRef(false)
+  const undoStack = useRef<{ segments: EditorSegment[]; active: number; crop: EditorCrop | null }[]>([])
+  const redoStack = useRef<{ segments: EditorSegment[]; active: number; crop: EditorCrop | null }[]>([])
+  const [historyTick, setHistoryTick] = useState(0)
+  const [cutPreview, setCutPreview] = useState(true)
+  const playbackIndexRef = useRef(0)
+  const segmentsRef = useRef(segments)
+  const cutPreviewRef = useRef(cutPreview)
+  const stepRef = useRef(step)
+  segmentsRef.current = segments
+  cutPreviewRef.current = cutPreview
+  stepRef.current = step
 
   const active = segments[activeSegment] ?? segments[0]!
   const multiClip = segments.length > 1
   const joinOutput = multiClip && partsMode === "join"
-  const replaceOriginal = saveMode === "replace" && !multiClip && !crop
   const hasCrop = Boolean(crop && !isFullFrameCrop(crop))
+  const canReplaceOriginal = !hasCrop && (!multiClip || joinOutput)
+  const replaceOriginal = saveMode === "replace" && canReplaceOriginal
+  const maxParts = exportLimits().maxSegments
+  const canUndo = undoStack.current.length > 0
+  const canRedo = redoStack.current.length > 0
+  void historyTick
 
   const baseOptions = useMemo(
     (): Omit<OptimizeOptions, "trim_start" | "trim_end" | "output_name" | "keep_ranges"> => ({
@@ -256,12 +290,16 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
       fade_in_secs: fadeIn,
       fade_out_secs: fadeOut,
       volume: removeAudio ? 1 : volume,
+      reverse,
+      brightness,
+      contrast,
+      saturation,
       crop_x: hasCrop ? crop!.x : null,
       crop_y: hasCrop ? crop!.y : null,
       crop_w: hasCrop ? crop!.w : null,
       crop_h: hasCrop ? crop!.h : null,
     }),
-    [entry.path, preset, resolution, format, speed, replaceOriginal, subtitlesOn, srtPath, cards, denoise, denoiseAudio, normalizeAudio, removeAudio, useHevc, flipH, flipV, rotate, fadeIn, fadeOut, volume, hasCrop, crop],
+    [entry.path, preset, resolution, format, speed, replaceOriginal, subtitlesOn, srtPath, cards, denoise, denoiseAudio, normalizeAudio, removeAudio, useHevc, flipH, flipV, rotate, reverse, brightness, contrast, saturation, fadeIn, fadeOut, volume, hasCrop, crop],
   )
 
   const syncFieldsFromSegment = useCallback((seg: EditorSegment) => {
@@ -269,6 +307,82 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
     setEndText(formatEditorTime(seg.end))
     setStartError(false)
     setEndError(false)
+  }, [])
+
+  const snapshot = useCallback(
+    () => ({ segments, active: activeSegment, crop }),
+    [segments, activeSegment, crop],
+  )
+
+  const pushHistory = useCallback(() => {
+    undoStack.current.push(snapshot())
+    if (undoStack.current.length > 40) undoStack.current.shift()
+    redoStack.current = []
+    setHistoryTick((n) => n + 1)
+  }, [snapshot])
+
+  const restoreSnapshot = useCallback((snap: { segments: EditorSegment[]; active: number; crop: EditorCrop | null }) => {
+    setSegments(snap.segments)
+    setActiveSegment(snap.active)
+    setCrop(snap.crop)
+    const seg = snap.segments[snap.active] ?? snap.segments[0]
+    if (seg) syncFieldsFromSegment(seg)
+  }, [syncFieldsFromSegment])
+
+  const undoEdit = useCallback(() => {
+    const prev = undoStack.current.pop()
+    if (!prev) return
+    redoStack.current.push(snapshot())
+    restoreSnapshot(prev)
+    setHistoryTick((n) => n + 1)
+  }, [restoreSnapshot, snapshot])
+
+  const redoEdit = useCallback(() => {
+    const next = redoStack.current.pop()
+    if (!next) return
+    undoStack.current.push(snapshot())
+    restoreSnapshot(next)
+    setHistoryTick((n) => n + 1)
+  }, [restoreSnapshot, snapshot])
+
+  const seekEditor = useCallback((time: number) => {
+    const segs = segmentsRef.current
+    if (cutPreviewRef.current && segs.length > 0) {
+      const snapped = nearestKeepTime(segs, time)
+      playbackIndexRef.current = snapped.index
+      playerRef.current?.seek(snapped.time)
+      setPlayhead(snapped.time)
+      return
+    }
+    playerRef.current?.seek(time)
+    setPlayhead(time)
+  }, [])
+
+  const handleEditorTime = useCallback((time: number) => {
+    setPlayhead(time)
+    if (stepRef.current !== "trim" || !cutPreviewRef.current) return
+    const video = playerRef.current?.getVideoElement()
+    if (!video || video.paused) return
+    const next = advanceJumpCut(segmentsRef.current, playbackIndexRef.current, time)
+    if (next.kind === "seek") {
+      playbackIndexRef.current = next.index
+      playerRef.current?.seek(next.time)
+      setPlayhead(next.time)
+    } else if (next.kind === "end") {
+      if (loopCutRef.current) {
+        const first = segmentsRef.current[0]
+        if (first) {
+          playbackIndexRef.current = 0
+          playerRef.current?.seek(first.start)
+          setPlayhead(first.start)
+          void playerRef.current?.play()
+        }
+        return
+      }
+      video.pause()
+      playerRef.current?.seek(next.time)
+      setPlayhead(next.time)
+    }
   }, [])
 
   useEffect(() => {
@@ -383,7 +497,8 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
         toastError({ title: sk.toast.actionFailed, description: sk.editor.enhance.skipSilenceHint })
         return
       }
-      const next = ranges.slice(0, MAX_SEGMENTS).map((r) => ({ start: r.start, end: r.end }))
+      const next = ranges.slice(0, maxParts).map((r) => ({ start: r.start, end: r.end }))
+      pushHistory()
       setSegments(next)
       setActiveSegment(0)
       setPartsMode(next.length > 1 ? "join" : "separate")
@@ -394,7 +509,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
     } finally {
       setAudioBusy(false)
     }
-  }, [entry.path, toastSuccess, toastError, sk, syncFieldsFromSegment])
+  }, [entry.path, toastSuccess, toastError, sk, syncFieldsFromSegment, pushHistory, maxParts])
 
   useEffect(() => {
     if (step !== "preview" && step !== "export") return
@@ -448,19 +563,20 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
   useEffect(() => {
     if (step !== "export") return
     if (replaceOriginal && format !== "mp4") setFormat("mp4")
-    if (multiClip && saveMode === "replace") setSaveMode("copy")
+    if (!canReplaceOriginal && saveMode === "replace") setSaveMode("copy")
     if ((format === "webm" || format === "gif" || format === "avi" || format === "mpeg" || format === "ts" || format === "flv" || format === "3gp" || format === "ogv") && useHevc) {
       setUseHevc(false)
     }
-  }, [step, replaceOriginal, format, multiClip, saveMode, useHevc])
+  }, [step, replaceOriginal, format, canReplaceOriginal, saveMode, useHevc])
 
   useCloseOnEscape(onClose, step !== "queued")
 
   const syncActiveSegment = useCallback((start: number, end: number) => {
     const next = clampTrimRange(duration, start, end)
+    pushHistory()
     setSegments((prev) => updateSegment(prev, activeSegment, next.start, next.end, duration))
     syncFieldsFromSegment({ start: next.start, end: next.end })
-  }, [duration, activeSegment, syncFieldsFromSegment])
+  }, [duration, activeSegment, syncFieldsFromSegment, pushHistory])
 
   const applyStartField = useCallback(() => {
     const parsed = parseEditorTime(startText)
@@ -485,36 +601,181 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
   const splitAtPlayhead = useCallback(() => {
     const next = splitSegmentAt(segments, activeSegment, playhead)
     if (next) {
+      pushHistory()
       setSegments(next)
       setActiveSegment(activeSegment + 1)
       syncFieldsFromSegment(next[activeSegment + 1]!)
+      setPartsMode("join")
     }
-  }, [segments, activeSegment, playhead, syncFieldsFromSegment])
+  }, [segments, activeSegment, playhead, syncFieldsFromSegment, pushHistory])
 
   const cutOutActive = useCallback(() => {
     const next = cutOutRange(segments, active.start, active.end)
     if (!next) return
+    pushHistory()
     setSegments(next)
     const idx = Math.min(activeSegment, next.length - 1)
     setActiveSegment(idx)
     syncFieldsFromSegment(next[idx]!)
-  }, [segments, active, activeSegment, syncFieldsFromSegment])
+    setPartsMode("join")
+  }, [segments, active, activeSegment, syncFieldsFromSegment, pushHistory])
 
   const removeActivePart = useCallback(() => {
     if (segments.length <= 1) return
+    pushHistory()
     const next = deleteSegment(segments, activeSegment)
     setSegments(next)
     const idx = Math.min(activeSegment, next.length - 1)
     setActiveSegment(idx)
     syncFieldsFromSegment(next[idx]!)
-  }, [segments, activeSegment, syncFieldsFromSegment])
+  }, [segments, activeSegment, syncFieldsFromSegment, pushHistory])
+
+  const duplicateActive = useCallback(() => {
+    const next = duplicateSegment(segments, activeSegment)
+    if (!next) return
+    pushHistory()
+    setSegments(next)
+    setActiveSegment(activeSegment + 1)
+    syncFieldsFromSegment(next[activeSegment + 1]!)
+    setPartsMode("join")
+  }, [segments, activeSegment, pushHistory, syncFieldsFromSegment])
+
+  const keepActiveOnly = useCallback(() => {
+    if (segments.length <= 1) return
+    pushHistory()
+    const next = keepOnlySegment(segments, activeSegment)
+    setSegments(next)
+    setActiveSegment(0)
+    syncFieldsFromSegment(next[0]!)
+  }, [segments, activeSegment, pushHistory, syncFieldsFromSegment])
+
+  const splitAtChapters = useCallback(() => {
+    if (chapters.length === 0) return
+    const next = splitSegmentsAtTimes(segments, chapters.map((c) => c.t))
+    if (next.length === segments.length) return
+    pushHistory()
+    setSegments(next)
+    setActiveSegment(0)
+    syncFieldsFromSegment(next[0]!)
+    setPartsMode("join")
+  }, [chapters, segments, pushHistory, syncFieldsFromSegment])
+
+  const jumpCut = useCallback((dir: -1 | 1) => {
+    const next = Math.max(0, Math.min(segments.length - 1, activeSegment + dir))
+    setActiveSegment(next)
+    syncFieldsFromSegment(segments[next]!)
+    seekEditor(segments[next]!.start)
+  }, [segments, activeSegment, syncFieldsFromSegment, seekEditor])
+
+  const addTitleAtPlayhead = useCallback(() => {
+    setSubtitlesOn(true)
+    setCards((prev) => {
+      const filled = prev.filter((c) => c.text.trim())
+      const card = {
+        text: sk.editor.titleDefault,
+        start_secs: playhead,
+        end_secs: playhead + 3,
+      }
+      return filled.length === 0 ? [card] : [...filled, card].slice(0, 6)
+    })
+  }, [playhead, sk.editor.titleDefault])
 
   const shiftActive = useCallback((dir: -1 | 1) => {
     const to = activeSegment + dir
+    pushHistory()
     const next = moveSegment(segments, activeSegment, to)
     setSegments(next)
     setActiveSegment(Math.max(0, Math.min(next.length - 1, to)))
-  }, [segments, activeSegment])
+  }, [segments, activeSegment, pushHistory])
+
+  useEffect(() => {
+    if (step !== "trim") return
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const typing = Boolean(
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable),
+      )
+      const meta = e.metaKey || e.ctrlKey
+      if (meta && e.key.toLowerCase() === "z") {
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.shiftKey) redoEdit()
+        else undoEdit()
+        return
+      }
+      if (typing) return
+      if (e.code === "Space") {
+        e.preventDefault()
+        e.stopPropagation()
+        void playerRef.current?.toggle()
+        return
+      }
+      if (e.key === "i" || e.key === "I") {
+        e.preventDefault()
+        e.stopPropagation()
+        setInAtPlayhead()
+        return
+      }
+      if (e.key === "o" || e.key === "O") {
+        e.preventDefault()
+        e.stopPropagation()
+        setOutAtPlayhead()
+        return
+      }
+      if ((e.key === "s" || e.key === "S") && !meta) {
+        e.preventDefault()
+        e.stopPropagation()
+        splitAtPlayhead()
+        return
+      }
+      if (e.key === "x" || e.key === "X") {
+        e.preventDefault()
+        e.stopPropagation()
+        cutOutActive()
+        return
+      }
+      if ((e.key === "d" || e.key === "D") && !meta) {
+        e.preventDefault()
+        e.stopPropagation()
+        duplicateActive()
+        return
+      }
+      if ((e.key === "k" || e.key === "K") && !meta) {
+        e.preventDefault()
+        e.stopPropagation()
+        keepActiveOnly()
+        return
+      }
+      if ((e.key === "l" || e.key === "L") && !meta) {
+        e.preventDefault()
+        e.stopPropagation()
+        setLoopCut((v) => !v)
+        return
+      }
+      if (e.key === "[" || e.key === "]") {
+        e.preventDefault()
+        e.stopPropagation()
+        jumpCut(e.key === "[" ? -1 : 1)
+        return
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault()
+        e.stopPropagation()
+        removeActivePart()
+        return
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault()
+        e.stopPropagation()
+        const stepSecs = e.shiftKey ? 1 : 1 / 30
+        const dir = e.key === "ArrowLeft" ? -1 : 1
+        const now = playerRef.current?.getCurrentTime() ?? playhead
+        seekEditor(now + dir * stepSecs)
+      }
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [step, undoEdit, redoEdit, setInAtPlayhead, setOutAtPlayhead, splitAtPlayhead, cutOutActive, duplicateActive, keepActiveOnly, jumpCut, removeActivePart, seekEditor, playhead])
 
   const buildExportJobs = useCallback(() => {
     const stem = fileStem(entry.path)
@@ -632,7 +893,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
           { id: crypto.randomUUID(), t: playhead, label },
         ].sort((a, b) => a.t - b.t))
       }}
-      onSeekChapter={(t) => playerRef.current?.seek(t)}
+      onSeekChapter={(t) => seekEditor(t)}
       onRemoveChapter={(id) => setChapters((prev) => prev.filter((c) => c.id !== id))}
       onExportChapters={() => { void handleExportChapters() }}
       exportChaptersBusy={exportChaptersBusy}
@@ -649,6 +910,10 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
       flipH={flipH}
       flipV={flipV}
       rotate={rotate}
+      reverse={reverse}
+      brightness={brightness}
+      contrast={contrast}
+      saturation={saturation}
       fadeIn={fadeIn}
       fadeOut={fadeOut}
       volume={volume}
@@ -666,6 +931,15 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
       onToggleFlipH={() => setFlipH((v) => !v)}
       onToggleFlipV={() => setFlipV((v) => !v)}
       onRotate={setRotate}
+      onToggleReverse={() => setReverse((v) => !v)}
+      onBrightness={setBrightness}
+      onContrast={setContrast}
+      onSaturation={setSaturation}
+      onResetColor={() => {
+        setBrightness(0)
+        setContrast(1)
+        setSaturation(1)
+      }}
       onFadeIn={setFadeIn}
       onFadeOut={setFadeOut}
       onVolume={setVolume}
@@ -737,12 +1011,27 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
               )}>
                 {(step === "trim" || step === "export") && (
                   <div className="absolute inset-0 flex items-center justify-center p-3 sm:p-4">
-                    <div className="relative aspect-video h-full max-h-full w-full max-w-full overflow-hidden rounded-xl ring-1 ring-white/10">
+                    <div
+                      className="relative aspect-video h-full max-h-full w-full max-w-full overflow-hidden rounded-xl ring-1 ring-white/10"
+                      style={{
+                        filter: `brightness(${1 + brightness}) contrast(${contrast}) saturate(${saturation})`,
+                      }}
+                    >
                       <BloomVideoPlayer
                         ref={playerRef}
                         path={entry.path}
                         controlsLayout="docked"
-                        onTimeUpdate={setPlayhead}
+                        onTimeUpdate={handleEditorTime}
+                        onPlayStateChange={(playing) => {
+                          if (!playing || !cutPreview || step !== "trim") return
+                          const now = playerRef.current?.getCurrentTime() ?? 0
+                          const snapped = nearestKeepTime(segments, now)
+                          playbackIndexRef.current = snapped.index
+                          if (Math.abs(snapped.time - now) > 0.05) {
+                            playerRef.current?.seek(snapped.time)
+                            setPlayhead(snapped.time)
+                          }
+                        }}
                       />
                       {spotlightPreview && (
                         <div
@@ -786,6 +1075,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
               {step === "trim" && (
                 <div className="shrink-0 space-y-3 border-t border-border/50 bg-card px-4 py-3 sm:px-5">
                   <p className="text-[11px] text-muted-foreground">{sk.editor.splitHint}</p>
+                  <p className="text-[10px] tracking-wide text-muted-foreground/70">{sk.editor.shortcuts}</p>
                   <FilmstripTimeline
                     duration={duration}
                     playhead={playhead}
@@ -793,21 +1083,63 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
                     loading={framesLoading}
                     segments={segments}
                     activeSegment={activeSegment}
+                    onEditStart={pushHistory}
                     onChangeSegment={(index, start, end) => {
                       setActiveSegment(index)
                       setSegments((prev) => updateSegment(prev, index, start, end, duration))
                       if (index === activeSegment) syncFieldsFromSegment({ start, end })
                     }}
-                    onSeek={(t) => playerRef.current?.seek(t)}
+                    onSeek={seekEditor}
                     clickTimes={[...clickTimes, ...chapters.map((c) => c.t)]}
                     peaks={peaks}
+                    zoom={timelineZoom}
                   />
 
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                      {sk.editor.zoom}
+                    </span>
+                    {([1, 2, 4] as const).map((z) => (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => setTimelineZoom(z)}
+                        className={cn(
+                          "rounded-md px-2 py-1 text-[10px] font-semibold tabular-nums transition-colors",
+                          timelineZoom === z
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-secondary text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {z === 1 ? sk.editor.zoomFit : `${z}×`}
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={splitAtPlayhead} disabled={segments.length >= MAX_SEGMENTS} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                    <button type="button" onClick={undoEdit} disabled={!canUndo} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      <Undo2 className="size-3.5" /> {sk.editor.undo}
+                    </button>
+                    <button type="button" onClick={redoEdit} disabled={!canRedo} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      <Redo2 className="size-3.5" /> {sk.editor.redo}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCutPreview((v) => !v)}
+                      title={sk.editor.cutPreviewHint}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold transition-colors",
+                        cutPreview
+                          ? "border-primary/40 bg-primary/15 text-primary"
+                          : "border-border/60 bg-[var(--surface)] text-foreground hover:bg-secondary",
+                      )}
+                    >
+                      <Play className="size-3.5" /> {sk.editor.cutPreview}
+                    </button>
+                    <button type="button" onClick={splitAtPlayhead} disabled={segments.length >= maxParts} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
                       <SplitSquareHorizontal className="size-3.5" /> {sk.editor.splitAtPlayhead}
                     </button>
-                    <button type="button" onClick={cutOutActive} disabled={segments.length >= MAX_SEGMENTS} title={sk.editor.cutOutHint} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                    <button type="button" onClick={cutOutActive} disabled={segments.length >= maxParts} title={sk.editor.cutOutHint} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
                       <Scissors className="size-3.5" /> {sk.editor.cutOutRange}
                     </button>
                     <button
@@ -821,6 +1153,36 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
                       )}
                     >
                       <Crop className="size-3.5" /> {sk.editor.cropToggle}
+                    </button>
+                    <button type="button" onClick={duplicateActive} disabled={segments.length >= maxParts} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      <Copy className="size-3.5" /> {sk.editor.duplicateSegment}
+                    </button>
+                    <button type="button" onClick={keepActiveOnly} disabled={segments.length <= 1} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      {sk.editor.keepOnly}
+                    </button>
+                    <button type="button" onClick={splitAtChapters} disabled={chapters.length === 0 || segments.length >= maxParts} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      {sk.editor.splitChapters}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLoopCut((v) => !v)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-[11px] font-semibold transition-colors",
+                        loopCut
+                          ? "border-primary/40 bg-primary/15 text-primary"
+                          : "border-border/60 bg-[var(--surface)] text-foreground hover:bg-secondary",
+                      )}
+                    >
+                      <Repeat className="size-3.5" /> {sk.editor.loopCut}
+                    </button>
+                    <button type="button" onClick={addTitleAtPlayhead} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary">
+                      <Type className="size-3.5" /> {sk.editor.titleAtPlayhead}
+                    </button>
+                    <button type="button" onClick={() => jumpCut(-1)} disabled={activeSegment === 0} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      {sk.editor.prevCut}
+                    </button>
+                    <button type="button" onClick={() => jumpCut(1)} disabled={activeSegment >= segments.length - 1} className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-[var(--surface)] px-3 py-2 text-[11px] font-semibold text-foreground transition-colors hover:bg-secondary disabled:opacity-40">
+                      {sk.editor.nextCut}
                     </button>
                   </div>
 
@@ -877,6 +1239,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
                       <button
                         type="button"
                         onClick={() => {
+                          pushHistory()
                           const merged = mergeSegment(segments, activeSegment)
                           setSegments(merged)
                           setActiveSegment(Math.max(0, activeSegment - 1))
@@ -975,7 +1338,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
                   {multiClip && (
                     <ChoiceGroup label={sk.editor.partsTitle} options={partsModes} value={partsMode} onChange={setPartsMode} />
                   )}
-                  {!multiClip && (
+                  {canReplaceOriginal && (
                     <ChoiceGroup label={sk.editor.saveMode} options={saveModes} value={saveMode} onChange={setSaveMode} />
                   )}
                   {replaceOriginal && format !== "mp4" && (

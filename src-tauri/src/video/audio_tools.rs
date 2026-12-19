@@ -122,8 +122,12 @@ pub(crate) fn extract_audio_blocking(options: ExtractAudioOptions) -> Result<Str
         fade_in_secs: 0.0,
         fade_out_secs: 0.0,
         volume: 1.0,
+        reverse: false,
+        brightness: 0.0,
+        contrast: 1.0,
+        saturation: 1.0,
     };
-    append_audio_filters(&mut af, &opts, 1.0);
+    append_audio_filters(&mut af, &opts, 1.0, None);
 
     let mut cmd = Command::new(&ffmpeg);
     apply_path_env(&mut cmd);

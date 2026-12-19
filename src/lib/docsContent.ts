@@ -152,7 +152,7 @@ export const DOC_SECTIONS: DocSection[] = [
     blocks: [
       {
         type: "p",
-        text: "Editor má tri kroky: Náhľad (A/B porovnanie), Orez (filmstrip, I/O body, rozdelenie na klipy, priestorový crop), Export (preset, formát, titulky).",
+        text: "Editor má tri kroky: Náhľad (A/B porovnanie), Orez (filmstrip, I/O body, náhľad strihu, rozdelenie na klipy, priestorový crop), Export (preset, formát, titulky).",
       },
       {
         type: "ul",
@@ -160,7 +160,9 @@ export const DOC_SECTIONS: DocSection[] = [
           "Export sa pridá do fronty v sidebar-e — môžeš pokračovať v práci",
           "H.264 MP4 orez môže použiť rýchly stream copy (predvoľba v Nastaveniach)",
           "Presety: small / medium / high; formáty MP4, MOV, M4V, MKV, AVI, MPEG, TS, FLV, 3GP, OGV, WebM, GIF",
-          "Až 3 segmenty — export zvlášť alebo spojiť do jedného súboru",
+          "Až 16 častí — náhľad strihu preskočí vystrihnuté úseky; export zvlášť alebo spojiť",
+          "Skratky: I/O, S rez, D duplikovať, K ponechať, L slučka, Delete, medzerník, ⌘Z",
+          "Farba, reverse, spomalenie, titulok pri playheade",
         ],
       },
       {
@@ -177,9 +179,9 @@ export const DOC_SECTIONS: DocSection[] = [
         type: "example",
         title: "Príklad: tri klipy z jednej nahrávky",
         steps: [
-          "V Oreze nastav 2 rezy (Rozdeliť tu) → max. 3 segmenty",
-          "Režim „Samostatné časti“ → Export spustí 3 úlohy vo fronte",
-          "Alebo „Spojiť“ — jeden výstup s keep-ranges",
+          "V Oreze nastav 2 rezy (Rozdeliť tu) → časti ostávajú na časovej osi",
+          "Náhľad strihu prehrá len ponechané úseky",
+          "Predvolene „Spojiť“ — jeden výstup; alebo „Samostatné časti“",
         ],
       },
     ],
