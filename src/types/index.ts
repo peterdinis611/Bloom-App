@@ -112,6 +112,38 @@ export interface BackupResult {
   bytes: number
 }
 
+/** Mirrors RestoreResult in Rust. */
+export interface RestoreResult {
+  safety_backup_path: string
+  restored_files: number
+  restored_bytes: number
+}
+
+/** Mirrors ChapterExport in Rust. */
+export interface ChapterExport {
+  srt_path: string
+  youtube_path: string
+  youtube_text: string
+  count: number
+}
+
+/** Mirrors EncodeCapabilities in Rust. */
+export interface EncodeCapabilities {
+  ffmpeg_available: boolean
+  prefer_hardware_encode: boolean
+  videotoolbox_h264: boolean
+  videotoolbox_hevc: boolean
+  nvenc: boolean
+}
+
+/** Mirrors LoudnessReport in Rust. */
+export interface LoudnessReport {
+  integrated_lufs: number | null
+  loudness_range_lu: number | null
+  true_peak_db: number | null
+  has_audio: boolean
+}
+
 /** Mirrors BackupEntry in Rust. */
 export interface BackupEntry {
   name: string

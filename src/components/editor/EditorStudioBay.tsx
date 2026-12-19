@@ -39,6 +39,8 @@ interface EditorStudioBayProps {
   onAddChapter: (label: string) => void
   onSeekChapter: (t: number) => void
   onRemoveChapter: (id: string) => void
+  onExportChapters?: () => void
+  exportChaptersBusy?: boolean
   clickCount: number
   spotlightPreview: boolean
   onToggleSpotlightPreview: () => void
@@ -92,6 +94,8 @@ export function EditorStudioBay({
   onAddChapter,
   onSeekChapter,
   onRemoveChapter,
+  onExportChapters,
+  exportChaptersBusy,
   clickCount,
   spotlightPreview,
   onToggleSpotlightPreview,
@@ -230,6 +234,17 @@ export function EditorStudioBay({
                 </li>
               ))}
             </ul>
+          )}
+          {chapters.length > 0 && onExportChapters && (
+            <button
+              type="button"
+              disabled={exportChaptersBusy}
+              onClick={onExportChapters}
+              className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1.5 text-[11px] font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
+            >
+              <Download className="size-3.5" />
+              {sk.editor.studio.exportChapters}
+            </button>
           )}
         </section>
 

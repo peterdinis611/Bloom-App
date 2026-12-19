@@ -71,6 +71,8 @@ import {
   duplicateRecording,
   concatRecordings,
   applyClickSpotlight,
+  makeSpeechHighlight,
+  measureLoudness,
   openLibraryFolder,
   regenerateThumbnails,
   repairSidecars,
@@ -267,7 +269,7 @@ function ConfirmDelete({ title, open, onCancel, onConfirm }: {
 }
 
 // ── Recording card ─────────────────────────────────────────────────────────
-function RecordingCard({ entry, onPlay, onDelete, onReveal, onRename, onValidate, onEdit, onToggleStar, onShare, onCopyPath, onCopyFile, onDuplicate, onGif, onSpotlight, clickCount, validation, busy, ffmpegReady, batchMode, selected, onSelect, tagValue, onTagChange, onTagCommit, onFolderChange, onNotesChange, showMetaInputs }: {
+function RecordingCard({ entry, onPlay, onDelete, onReveal, onRename, onValidate, onEdit, onToggleStar, onShare, onCopyPath, onCopyFile, onDuplicate, onGif, onSpotlight, onHighlight, onLoudness, clickCount, validation, busy, ffmpegReady, batchMode, selected, onSelect, tagValue, onTagChange, onTagCommit, onFolderChange, onNotesChange, showMetaInputs }: {
   entry: RecordingEntry
   onPlay: () => void
   onDelete: () => void
@@ -282,6 +284,8 @@ function RecordingCard({ entry, onPlay, onDelete, onReveal, onRename, onValidate
   onDuplicate: () => void
   onGif: () => void
   onSpotlight?: () => void
+  onHighlight?: () => void
+  onLoudness?: () => void
   /** Recorded clicks for this recording (0 / undefined = none). */
   clickCount?: number
   validation?: ValidationResult
@@ -471,6 +475,12 @@ function RecordingCard({ entry, onPlay, onDelete, onReveal, onRename, onValidate
           {ffmpegReady && <ActionBtn icon={Image} label={sk.library.actions.gif} onClick={onGif} />}
           {ffmpegReady && onSpotlight && (clickCount ?? 0) > 0 && (meta.source === "screen" || meta.source === "both") && (
             <ActionBtn icon={MousePointerClick} label={sk.library.actions.spotlight} onClick={onSpotlight} disabled={busy} />
+          )}
+          {ffmpegReady && onHighlight && (meta.has_microphone || meta.has_system_audio) && (
+            <ActionBtn icon={Scissors} label={sk.library.actions.highlight} onClick={onHighlight} disabled={busy} />
+          )}
+          {ffmpegReady && onLoudness && (meta.has_microphone || meta.has_system_audio) && (
+            <ActionBtn icon={Volume2} label={sk.library.actions.loudness} onClick={onLoudness} disabled={busy} />
           )}
           <ActionBtn icon={ScanSearch} label={sk.library.actions.verify} onClick={onValidate} disabled={busy} />
           <ActionBtn icon={FolderOpen} label={sk.library.actions.reveal} onClick={onReveal} />
@@ -1146,6 +1156,39 @@ export function LibraryPage({
     }
   }
 
+  const handleHighlight = async (id: string) => {
+    setBusyId(id)
+    try {
+      const entry = await makeSpeechHighlight(id)
+      setEntries((prev) => [entry, ...prev.filter((e) => e.meta.id !== entry.meta.id)])
+      const st = await getLibraryStats().catch(() => null)
+      if (st) setStats(st)
+      toastSuccess({ title: sk.toast.highlightDone(entry.meta.title) })
+    } catch (e) {
+      toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleLoudness = async (path: string, id: string) => {
+    setBusyId(id)
+    try {
+      const report = await measureLoudness(path)
+      const lufs = report.integrated_lufs
+      toastSuccess({
+        title: report.has_audio && lufs != null
+          ? sk.toast.loudnessDone(lufs.toFixed(1))
+          : sk.library.actions.loudness,
+        description: report.true_peak_db != null ? `Peak ${report.true_peak_db.toFixed(1)} dB` : undefined,
+      })
+    } catch (e) {
+      toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const handleRegenThumbs = async () => {
     setMaintBusy("thumbs")
     try {
@@ -1626,6 +1669,8 @@ export function LibraryPage({
                 }}
                 clickCount={clickCounts[entry.meta.id] ?? 0}
                 onSpotlight={() => { void handleSpotlight(entry.meta.id) }}
+                onHighlight={() => { void handleHighlight(entry.meta.id) }}
+                onLoudness={() => { void handleLoudness(entry.path, entry.meta.id) }}
                 onRename={(title) => handleRename(entry.meta.id, title)}
                 onValidate={() => handleValidate(entry.meta.id)}
                 onEdit={() => setEditing(entry)}

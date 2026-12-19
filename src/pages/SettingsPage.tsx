@@ -29,6 +29,10 @@ import {
   setDiskSpaceMinMb,
   getFilenameTemplate,
   createLibraryBackup,
+  restoreLibraryBackup,
+  deleteBackup,
+  pruneBackups,
+  getEncodeCapabilities,
   getBackupDirectory,
   getDefaultRecordingFolder,
   getLibraryDirectory,
@@ -100,6 +104,10 @@ export function SettingsPage({
   const [backupDirBusy, setBackupDirBusy] = useState(false)
   const [backupBusy, setBackupBusy] = useState(false)
   const [backups, setBackups] = useState<BackupEntry[]>([])
+  const [restoreConfirm, setRestoreConfirm] = useState<string | null>(null)
+  const [restoreBusy, setRestoreBusy] = useState(false)
+  const [pruneBusy, setPruneBusy] = useState(false)
+  const [encodeCaps, setEncodeCaps] = useState<{ videotoolbox_h264: boolean; videotoolbox_hevc: boolean; nvenc: boolean } | null>(null)
   const [defaultFolderDraft, setDefaultFolderDraft] = useState("")
   const [defaultFolderBusy, setDefaultFolderBusy] = useState(false)
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -266,6 +274,7 @@ export function SettingsPage({
     refreshPermissions()
     void getAutoOptimizeAfterRecord().then(setAutoOptimize).catch(() => {})
     void getDiskSpaceMinMb().then((mb) => setDiskMinDraft(String(mb))).catch(() => {})
+    void getEncodeCapabilities().then(setEncodeCaps).catch(() => setEncodeCaps(null))
     let unlisten: (() => void) | undefined
     let disposed = false
     void onLibraryChanged(() => {
@@ -396,6 +405,51 @@ export function SettingsPage({
       toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
     } finally {
       setBackupDirBusy(false)
+    }
+  }
+
+  const handleRestoreBackup = async (path: string) => {
+    if (restoreConfirm !== path) {
+      setRestoreConfirm(path)
+      return
+    }
+    setRestoreBusy(true)
+    try {
+      const result = await restoreLibraryBackup(path)
+      updateFolders({ lastBackupAt: new Date().toISOString() })
+      await refreshBackups()
+      setRestoreConfirm(null)
+      toastSuccess({
+        title: sk.settings.backupRestored,
+        description: sk.settings.backupRestoredHint(result.restored_files, formatBytes(result.restored_bytes)),
+      })
+    } catch (e) {
+      toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
+    } finally {
+      setRestoreBusy(false)
+    }
+  }
+
+  const handleDeleteBackup = async (path: string) => {
+    try {
+      await deleteBackup(path)
+      await refreshBackups()
+      toastSuccess({ title: sk.settings.backupDeleted })
+    } catch (e) {
+      toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
+    }
+  }
+
+  const handlePruneBackups = async () => {
+    setPruneBusy(true)
+    try {
+      const n = await pruneBackups(5)
+      await refreshBackups()
+      toastSuccess({ title: sk.settings.backupPruned(n) })
+    } catch (e) {
+      toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
+    } finally {
+      setPruneBusy(false)
     }
   }
 
@@ -803,6 +857,17 @@ export function SettingsPage({
               onChange={() => updateExportDefaults({ preferHardwareEncode: !exportDefaults.preferHardwareEncode })}
             />
           </MacRow>
+          <MacRow label={sk.settings.encodeCaps} hint={sk.settings.encodeCapsHint}>
+            <p className="max-w-[min(100%,18rem)] text-right font-mono text-[10px] text-muted-foreground">
+              {encodeCaps
+                ? [
+                    encodeCaps.videotoolbox_h264 ? "VideoToolbox H.264" : null,
+                    encodeCaps.videotoolbox_hevc ? "HEVC" : null,
+                    encodeCaps.nvenc ? "NVENC" : null,
+                  ].filter(Boolean).join(" · ") || sk.settings.encodeCapsNone
+                : "…"}
+            </p>
+          </MacRow>
         </MacGroup>
 
         <MacGroupHeader>{sk.settings.autoStop}</MacGroupHeader>
@@ -1193,22 +1258,53 @@ export function SettingsPage({
           )}
           {backups.length > 0 && (
             <MacRow label={sk.settings.recentBackups} hint={sk.settings.recentBackupsHint}>
-              <div className="flex max-w-[min(100%,18rem)] flex-col items-end gap-1">
+              <div className="flex max-w-[min(100%,20rem)] flex-col items-end gap-2">
                 {backups.slice(0, 4).map((b) => (
-                  <button
-                    key={b.path}
-                    type="button"
-                    onClick={() => {
-                      void openBackupPath(b.path).catch((e) =>
-                        toastError({ title: sk.toast.actionFailed, description: localizeError(e) }),
-                      )
-                    }}
-                    className="w-full truncate text-right font-mono text-[10px] text-primary hover:underline"
-                    title={b.path}
-                  >
-                    {b.name} · {formatBytes(b.size_bytes)}
-                  </button>
+                  <div key={b.path} className="flex w-full flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void openBackupPath(b.path).catch((e) =>
+                          toastError({ title: sk.toast.actionFailed, description: localizeError(e) }),
+                        )
+                      }}
+                      className="w-full truncate text-right font-mono text-[10px] text-primary hover:underline"
+                      title={b.path}
+                    >
+                      {b.name} · {formatBytes(b.size_bytes)}
+                    </button>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={restoreBusy}
+                        onClick={() => { void handleRestoreBackup(b.path) }}
+                        className="text-[10px]"
+                      >
+                        {restoreConfirm === b.path ? sk.settings.backupRestoreConfirm : sk.settings.backupRestore}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => { void handleDeleteBackup(b.path) }}
+                        className="text-[10px] text-muted-foreground"
+                      >
+                        {sk.settings.backupDelete}
+                      </Button>
+                    </div>
+                  </div>
                 ))}
+                {backups.length > 5 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pruneBusy}
+                    onClick={() => { void handlePruneBackups() }}
+                    className="text-[10px]"
+                  >
+                    {sk.settings.backupPrune}
+                  </Button>
+                )}
               </div>
             </MacRow>
           )}

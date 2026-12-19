@@ -347,6 +347,104 @@ pub(crate) fn parse_silencedetect(stderr: &str) -> Vec<TimeSpan> {
     spans
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoudnessReport {
+    pub integrated_lufs: Option<f64>,
+    pub loudness_range_lu: Option<f64>,
+    pub true_peak_db: Option<f64>,
+    pub has_audio: bool,
+}
+
+fn parse_after_label(line: &str, label: &str) -> Option<f64> {
+    let rest = line.split(label).nth(1)?;
+    rest.trim()
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+}
+
+pub(crate) fn parse_ebur128(stderr: &str) -> LoudnessReport {
+    let mut integrated = None;
+    let mut lra = None;
+    let mut peak = None;
+    let mut in_summary = false;
+    for line in stderr.lines() {
+        if line.contains("Summary:") {
+            in_summary = true;
+        }
+        if !in_summary && !line.contains("I:") && !line.contains("LRA:") && !line.contains("Peak:") {
+            continue;
+        }
+        if line.contains("I:") && line.contains("LUFS") {
+            integrated = parse_after_label(line, "I:").or(integrated);
+        }
+        if line.contains("LRA:") && line.contains("LU") {
+            lra = parse_after_label(line, "LRA:").or(lra);
+        }
+        if line.contains("Peak:") && (line.contains("dBFS") || line.contains("dBTP")) {
+            peak = parse_after_label(line, "Peak:").or(peak);
+        }
+    }
+    LoudnessReport {
+        integrated_lufs: integrated,
+        loudness_range_lu: lra,
+        true_peak_db: peak,
+        has_audio: integrated.is_some(),
+    }
+}
+
+/// Measure EBU R128 loudness via ffmpeg `ebur128`.
+#[tauri::command]
+pub async fn measure_loudness(path: String) -> Result<LoudnessReport, String> {
+    tauri::async_runtime::spawn_blocking(move || measure_loudness_blocking(&path))
+        .await
+        .map_err(|e| format!("Loudness task failed: {e}"))?
+}
+
+pub(crate) fn measure_loudness_blocking(path: &str) -> Result<LoudnessReport, String> {
+    let input = Path::new(path);
+    if !input.exists() {
+        return Err(crate::error::coded(
+            crate::error::codes::VIDEO_MISSING,
+            "Vstupné video neexistuje",
+        ));
+    }
+    let ffmpeg = find_ffmpeg().ok_or_else(|| {
+        crate::error::coded(crate::error::codes::FFMPEG_MISSING, "ffmpeg nie je nainštalovaný")
+    })?;
+    let ffprobe = find_ffprobe(Some(&ffmpeg)).ok_or_else(|| "ffprobe nie je nainštalovaný".to_string())?;
+    let info = probe_cached(&ffprobe, path)?;
+    if !info.has_audio {
+        return Ok(LoudnessReport {
+            integrated_lufs: None,
+            loudness_range_lu: None,
+            true_peak_db: None,
+            has_audio: false,
+        });
+    }
+    let mut cmd = Command::new(&ffmpeg);
+    apply_path_env(&mut cmd);
+    cmd.args([
+        "-hide_banner",
+        "-i",
+        path,
+        "-af",
+        "ebur128=peak=true",
+        "-f",
+        "null",
+        "-",
+    ])
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    let output = cmd
+        .output()
+        .map_err(|e| format!("ffmpeg ebur128 failed: {e}"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut report = parse_ebur128(&stderr);
+    report.has_audio = true;
+    Ok(report)
+}
+
 pub(crate) fn invert_ranges(silences: &[TimeSpan], duration: f64) -> Vec<TimeSpan> {
     if duration <= 0.05 {
         return Vec::new();

@@ -26,6 +26,10 @@ import type {
   BackupDirectoryInfo,
   BackupEntry,
   BackupResult,
+  ChapterExport,
+  EncodeCapabilities,
+  LoudnessReport,
+  RestoreResult,
   LibraryDirectoryInfo,
   LibraryStats,
   MonitorInfo,
@@ -85,6 +89,18 @@ export async function openBackupFolder(): Promise<void> {
 
 export async function openBackupPath(path: string): Promise<void> {
   return invoke<void>("open_backup_path", { path })
+}
+
+export async function restoreLibraryBackup(path: string): Promise<RestoreResult> {
+  return invoke<RestoreResult>("restore_library_backup", { path })
+}
+
+export async function deleteBackup(path: string): Promise<void> {
+  return invoke<void>("delete_backup", { path })
+}
+
+export async function pruneBackups(keep = 5): Promise<number> {
+  return invoke<number>("prune_backups", { keep })
 }
 
 export async function getDefaultRecordingFolder(): Promise<string> {
@@ -311,6 +327,29 @@ export async function updateRecordingMeta(id: string, patch: RecordingMetaPatch)
   return invoke<RecordingMeta>("update_recording_meta", { id, patch })
 }
 
+export interface LibrarySearch {
+  query?: string
+  starred_only?: boolean
+  folder?: string
+  tag?: string
+}
+
+export async function searchRecordings(search: LibrarySearch): Promise<RecordingEntry[]> {
+  return invoke<RecordingEntry[]>("search_recordings", { search })
+}
+
+export async function exportRecordingChapters(
+  id: string,
+  chapters?: ChapterMarker[],
+  holdSecs?: number,
+): Promise<ChapterExport> {
+  return invoke<ChapterExport>("export_recording_chapters", {
+    id,
+    chapters: chapters ?? null,
+    holdSecs: holdSecs ?? null,
+  })
+}
+
 export async function batchDeleteRecordings(ids: string[]): Promise<number> {
   return invoke<number>("batch_delete_recordings", { ids })
 }
@@ -457,6 +496,19 @@ export async function applyClickSpotlight(
     outputName: opts.outputName ?? null,
     captureBounds: opts.captureBounds ?? null,
   })
+}
+
+/** Drop silence and keep speech ranges as a new library recording. */
+export async function makeSpeechHighlight(id: string, outputName?: string): Promise<RecordingEntry> {
+  return invoke<RecordingEntry>("make_speech_highlight", { id, outputName: outputName ?? null })
+}
+
+export async function measureLoudness(path: string): Promise<LoudnessReport> {
+  return invoke<LoudnessReport>("measure_loudness", { path })
+}
+
+export async function getEncodeCapabilities(): Promise<EncodeCapabilities> {
+  return invoke<EncodeCapabilities>("get_encode_capabilities")
 }
 
 /** Start logging mouse clicks next to the video at `sessionPath`. Returns clicks file path. */

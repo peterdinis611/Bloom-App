@@ -3,6 +3,7 @@
  */
 
 mod backup;
+mod chapters;
 mod config;
 mod clipboard;
 mod cursor;
@@ -69,6 +70,9 @@ pub fn run() {
             backup::set_backup_directory,
             backup::create_library_backup,
             backup::list_backups,
+            backup::restore_library_backup,
+            backup::delete_backup,
+            backup::prune_backups,
             backup::open_backup_folder,
             backup::open_backup_path,
             backup::get_default_recording_folder,
@@ -100,6 +104,7 @@ pub fn run() {
             finalize::get_auto_optimize_after_record,
             finalize::set_auto_optimize_after_record,
             library::list_recordings,
+            library::search_recordings,
             library::list_library_folders,
             library::list_recent_recordings,
             library::get_library_stats,
@@ -139,8 +144,11 @@ pub fn run() {
             video::extract_audio,
             video::get_audio_peaks,
             video::detect_silence,
+            video::measure_loudness,
             video::concat_recordings,
             video::apply_click_spotlight,
+            video::make_speech_highlight,
+            video::get_encode_capabilities,
             export_plan::plan_export,
             export_plan::get_export_limits,
             export_queue::enqueue_exports,
@@ -162,6 +170,7 @@ pub fn run() {
             cursor::stop_click_tracker,
             cursor::get_click_track,
             cursor::has_click_track,
+            chapters::export_recording_chapters,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bloom");

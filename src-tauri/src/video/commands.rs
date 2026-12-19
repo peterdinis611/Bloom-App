@@ -683,3 +683,146 @@ pub async fn apply_click_spotlight(
     .map_err(|e| format!("Spotlight task failed: {e}"))?
 }
 
+/// Keep only speech ranges (drop silence) and write a new library recording.
+pub(crate) fn speech_highlight_blocking(
+    app: tauri::AppHandle,
+    id: String,
+    output_name: Option<String>,
+) -> Result<RecordingEntry, String> {
+    let ffmpeg = find_ffmpeg().ok_or_else(|| {
+        crate::error::coded(crate::error::codes::FFMPEG_MISSING, "ffmpeg nie je nainštalovaný")
+    })?;
+    let ffprobe = find_ffprobe(Some(&ffmpeg)).ok_or_else(|| "ffprobe nie je nainštalovaný".to_string())?;
+    let root = crate::bloom_dir(&app)?;
+    let entry = crate::find_recording(&root, &id).ok_or_else(|| {
+        crate::error::coded(
+            crate::error::codes::RECORDING_NOT_FOUND,
+            format!("Recording {id} not found"),
+        )
+    })?;
+    let input = PathBuf::from(&entry.path);
+    if !input.exists() {
+        return Err(crate::error::coded(
+            crate::error::codes::VIDEO_MISSING,
+            "Vstupné video neexistuje",
+        ));
+    }
+
+    let report = crate::video::detect_silence_blocking(&entry.path, -35.0, 0.4)?;
+    let mut ranges: Vec<(f64, f64)> = report
+        .speech_ranges
+        .into_iter()
+        .filter(|r| r.end - r.start >= 0.25)
+        .map(|r| (r.start, r.end))
+        .collect();
+    if ranges.is_empty() {
+        return Err(crate::error::coded(
+            crate::error::codes::NO_SPEECH,
+            "Nenašla sa žiadna reč na highlight",
+        ));
+    }
+    // Cap at export segment limit so filter graphs stay bounded.
+    const MAX: usize = 8;
+    if ranges.len() > MAX {
+        ranges.sort_by(|a, b| (b.1 - b.0).partial_cmp(&(a.1 - a.0)).unwrap_or(std::cmp::Ordering::Equal));
+        ranges.truncate(MAX);
+        ranges.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    let info = probe(&ffprobe, &entry.path)?;
+    let use_audio = info.has_audio;
+    let mut parts: Vec<String> = Vec::new();
+    let mut concat_in = String::new();
+    for (i, (start, end)) in ranges.iter().enumerate() {
+        parts.push(format!(
+            "[0:v]trim=start={start:.3}:end={end:.3},setpts=PTS-STARTPTS[v{i}]"
+        ));
+        if use_audio {
+            parts.push(format!(
+                "[0:a]atrim=start={start:.3}:end={end:.3},asetpts=PTS-STARTPTS[a{i}]"
+            ));
+            concat_in.push_str(&format!("[v{i}][a{i}]"));
+        } else {
+            concat_in.push_str(&format!("[v{i}]"));
+        }
+    }
+    let n = ranges.len();
+    if use_audio {
+        parts.push(format!("{concat_in}concat=n={n}:v=1:a=1[vc][ac]"));
+    } else {
+        parts.push(format!("{concat_in}concat=n={n}:v=1:a=0[vc]"));
+    }
+    let filter = parts.join(";");
+
+    let out_dir = input.parent().unwrap_or(&root).to_path_buf();
+    let base_name = match output_name.as_ref().filter(|n| !n.trim().is_empty()) {
+        Some(n) => {
+            let stem = Path::new(n).file_stem().and_then(|s| s.to_str()).unwrap_or(n);
+            crate::library::sanitize_stem(stem).replace(' ', "-")
+        }
+        None => format!(
+            "{}-highlight",
+            input.file_stem().and_then(|s| s.to_str()).unwrap_or("video")
+        ),
+    };
+    let output = crate::util::unique_path(&out_dir, &format!("{base_name}.mp4"));
+
+    let mut args: Vec<String> = [
+        "-y", "-hide_banner", "-loglevel", "error", "-i",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    args.push(entry.path.clone());
+    args.extend(["-filter_complex".into(), filter]);
+    args.extend(["-map".into(), "[vc]".into()]);
+    if use_audio {
+        args.extend(["-map".into(), "[ac]".into()]);
+        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "160k".into()]);
+    }
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "veryfast".into(),
+        "-crf".into(),
+        "22".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+
+    if let Err(e) = run_ffmpeg_blocking(&ffmpeg, &args) {
+        let _ = std::fs::remove_file(&output);
+        return Err(if e.is_empty() { "ffmpeg highlight failed".into() } else { e });
+    }
+
+    let title = format!("{} — highlight", entry.meta.title);
+    let out = register_new_output(
+        &root,
+        &ffmpeg,
+        Some(&ffprobe),
+        &output,
+        &entry.meta,
+        title,
+        "Speech highlight".to_string(),
+    )?;
+    let locale = app.state::<crate::i18n::LocaleState>();
+    let _ = crate::i18n::refresh_tray_menu(&app, crate::i18n::current_locale(&locale));
+    Ok(out)
+}
+
+/// Build a shorter cut that keeps detected speech and drops silence.
+#[tauri::command]
+pub async fn make_speech_highlight(
+    app: tauri::AppHandle,
+    id: String,
+    output_name: Option<String>,
+) -> Result<RecordingEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || speech_highlight_blocking(app, id, output_name))
+        .await
+        .map_err(|e| format!("Highlight task failed: {e}"))?
+}
+

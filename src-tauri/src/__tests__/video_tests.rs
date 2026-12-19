@@ -521,3 +521,26 @@ fn companion_paths_sit_next_to_video() {
     assert!(v.contains(&PathBuf::from("/lib/x/clip.thumb.jpg")));
     assert!(v.contains(&PathBuf::from("/lib/x/clip.clicks.jsonl")));
 }
+
+#[test]
+fn ebur128_summary_parses_integrated_and_peak() {
+    let sample = "\
+[Parsed_ebur128_0 @ 0x0] t: 1.0 TARGET:-23 LUFS
+[Parsed_ebur128_0 @ 0x0] Summary:
+
+  Integrated loudness:
+    I:         -18.4 LUFS
+    Threshold: -28.6 LUFS
+
+  Loudness range:
+    LRA:         6.1 LU
+    Threshold: -38.2 LUFS
+
+  True peak:
+    Peak:       -1.2 dBFS
+";
+    let report = parse_ebur128(sample);
+    assert_eq!(report.integrated_lufs, Some(-18.4));
+    assert_eq!(report.loudness_range_lu, Some(6.1));
+    assert_eq!(report.true_peak_db, Some(-1.2));
+}

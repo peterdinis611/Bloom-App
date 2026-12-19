@@ -68,6 +68,7 @@ import {
   applyClickSpotlight,
   updateRecordingMeta,
   copyText,
+  exportRecordingChapters,
 } from "@/hooks/useBloomBackend"
 import { useSettings } from "@/hooks/useSettings"
 import { useToast } from "@/hooks/useToast"
@@ -220,6 +221,7 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
   const [spotlightPreview, setSpotlightPreview] = useState(false)
   const [spotlightBusy, setSpotlightBusy] = useState(false)
   const [chapters, setChapters] = useState<EditorChapter[]>([])
+  const [exportChaptersBusy, setExportChaptersBusy] = useState(false)
   const [peaks, setPeaks] = useState<number[]>([])
   const [audioBusy, setAudioBusy] = useState(false)
   const draftLoadedRef = useRef(false)
@@ -565,20 +567,54 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
     }]
   }, [entry, baseOptions, multiClip, partsMode, joinOutput, segments, active, chapters])
 
+  const persistChapters = useCallback(async () => {
+    const mapped = chapters.map((c) => ({ id: c.id, time: c.t, title: c.label }))
+    if (mapped.length === 0) {
+      await updateRecordingMeta(entry.meta.id, { chapters: [] })
+      return
+    }
+    const exported = await exportRecordingChapters(entry.meta.id, mapped)
+    if (exported.youtube_text.trim()) {
+      await copyText(exported.youtube_text).catch(() => {})
+    }
+    return exported
+  }, [chapters, entry.meta.id])
+
+  const handleExportChapters = useCallback(async () => {
+    setExportChaptersBusy(true)
+    try {
+      const exported = await persistChapters()
+      if (exported) {
+        toastSuccess({
+          title: sk.toast.chaptersExported(exported.count),
+          description: exported.srt_path,
+        })
+      }
+    } catch (e) {
+      const mapped = chapters.map((c) => ({ id: c.id, time: c.t, title: c.label }))
+      void updateRecordingMeta(entry.meta.id, { chapters: mapped }).catch(() => {})
+      const yt = chaptersToYouTube(mapped)
+      if (yt.trim()) void copyText(yt).catch(() => {})
+      toastError({ title: sk.toast.actionFailed, description: localizeError(e) })
+    } finally {
+      setExportChaptersBusy(false)
+    }
+  }, [persistChapters, chapters, entry.meta.id, toastSuccess, toastError, sk.toast])
+
   const startExport = useCallback(() => {
     const jobs = buildExportJobs()
-    const mapped = chapters.map((c) => ({ id: c.id, time: c.t, title: c.label }))
-    void updateRecordingMeta(entry.meta.id, { chapters: mapped }).catch(() => {})
-    const yt = chaptersToYouTube(mapped)
-    if (yt.trim()) {
-      void copyText(yt).catch(() => {})
-    }
+    void persistChapters().catch(() => {
+      const mapped = chapters.map((c) => ({ id: c.id, time: c.t, title: c.label }))
+      void updateRecordingMeta(entry.meta.id, { chapters: mapped }).catch(() => {})
+      const yt = chaptersToYouTube(mapped)
+      if (yt.trim()) void copyText(yt).catch(() => {})
+    })
     void clearEditorDraft(entry.meta.id)
     enqueue(jobs)
     setQueuedCount(jobs.length)
     onComplete()
     setStep("queued")
-  }, [buildExportJobs, enqueue, onComplete, entry.meta.id, chapters])
+  }, [buildExportJobs, enqueue, onComplete, entry.meta.id, chapters, persistChapters])
 
   const clipDuration = multiClip ? totalSegmentsDuration(segments) : segmentDuration(active)
   const showStudio = step === "preview" || step === "trim" || step === "export"
@@ -598,6 +634,8 @@ export function EditorModal({ entry, onClose, onComplete }: EditorModalProps) {
       }}
       onSeekChapter={(t) => playerRef.current?.seek(t)}
       onRemoveChapter={(id) => setChapters((prev) => prev.filter((c) => c.id !== id))}
+      onExportChapters={() => { void handleExportChapters() }}
+      exportChaptersBusy={exportChaptersBusy}
       clickCount={clickTimes.length}
       spotlightPreview={spotlightPreview}
       onToggleSpotlightPreview={() => setSpotlightPreview((v) => !v)}

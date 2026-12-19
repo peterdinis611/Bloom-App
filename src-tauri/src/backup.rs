@@ -7,7 +7,15 @@ use serde::Serialize;
 use tauri::Manager;
 
 use crate::config;
+use crate::error::{coded, codes};
 use crate::util::{bloom_dir, dir_size, is_hidden, now_iso, sanitize_folder_name, walk_files};
+
+#[derive(Debug, Serialize)]
+pub struct RestoreResult {
+    pub safety_backup_path: String,
+    pub restored_files: u32,
+    pub restored_bytes: u64,
+}
 
 #[derive(Debug, Serialize)]
 pub struct BackupDirectoryInfo {
@@ -134,22 +142,9 @@ fn copy_library_to(src: &Path, dst: &Path) -> Result<(u32, u64), String> {
 
 #[tauri::command]
 pub(crate) async fn create_library_backup(app: tauri::AppHandle) -> Result<BackupResult, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let src = bloom_dir(&app)?;
-        let root = backup_dir(&app)?;
-        let dest = root.join(stamp_folder_name());
-        if dest.exists() {
-            return Err("Backup folder already exists — skús znova o sekundu".into());
-        }
-        let (files, bytes) = copy_library_to(&src, &dest)?;
-        Ok(BackupResult {
-            path: dest.to_string_lossy().into_owned(),
-            files,
-            bytes,
-        })
-    })
-    .await
-    .map_err(|e| format!("Backup task failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || create_backup_blocking(&app))
+        .await
+        .map_err(|e| format!("Backup task failed: {e}"))?
 }
 
 fn count_files(dir: &Path) -> u32 {
@@ -272,6 +267,117 @@ pub(crate) fn set_default_recording_folder(
     };
     config::save_config(&app, &cfg)?;
     Ok(cleaned)
+}
+
+fn canonicalize_existing(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|_| coded(codes::BACKUP_MISSING, "Backup path does not exist"))
+}
+
+/// Backup folders must live under the configured backup root and be named `Bloom-*`.
+pub(crate) fn resolve_backup_entry(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
+    let root = backup_dir(app)?;
+    let raw = PathBuf::from(path.trim());
+    if !raw.is_absolute() {
+        return Err(coded(codes::BACKUP_INVALID, "Backup path must be absolute"));
+    }
+    let canon = canonicalize_existing(&raw)?;
+    if !canon.is_dir() {
+        return Err(coded(codes::BACKUP_INVALID, "Backup path is not a folder"));
+    }
+    let root_canon = root.canonicalize().unwrap_or(root);
+    if !canon.starts_with(&root_canon) {
+        return Err(coded(
+            codes::BACKUP_INVALID,
+            "Backup path is outside the backup folder",
+        ));
+    }
+    let name = canon
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if !name.starts_with("Bloom-") {
+        return Err(coded(codes::BACKUP_INVALID, "Not a Bloom backup folder"));
+    }
+    Ok(canon)
+}
+
+fn create_backup_blocking(app: &tauri::AppHandle) -> Result<BackupResult, String> {
+    let src = bloom_dir(app)?;
+    let root = backup_dir(app)?;
+    let dest = root.join(stamp_folder_name());
+    if dest.exists() {
+        return Err("Backup folder already exists — skús znova o sekundu".into());
+    }
+    let (files, bytes) = copy_library_to(&src, &dest)?;
+    Ok(BackupResult {
+        path: dest.to_string_lossy().into_owned(),
+        files,
+        bytes,
+    })
+}
+
+fn clear_library_files(dir: &Path) {
+    for file in walk_files(dir) {
+        let _ = fs::remove_file(&file);
+    }
+}
+
+/// Restore library files from a listed backup. Writes a safety backup first.
+#[tauri::command]
+pub(crate) async fn restore_library_backup(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<RestoreResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let backup = resolve_backup_entry(&app, &path)?;
+        let lib = bloom_dir(&app)?;
+        if backup.starts_with(&lib) || lib.starts_with(&backup) {
+            return Err(coded(
+                codes::BACKUP_INVALID,
+                "Backup folder overlaps the live library",
+            ));
+        }
+        let safety = create_backup_blocking(&app)?;
+        clear_library_files(&lib);
+        match copy_library_to(&backup, &lib) {
+            Ok((files, bytes)) => Ok(RestoreResult {
+                safety_backup_path: safety.path,
+                restored_files: files,
+                restored_bytes: bytes,
+            }),
+            Err(e) => {
+                // Roll back from the safety copy so a failed restore cannot empty the library.
+                let safety_path = PathBuf::from(&safety.path);
+                clear_library_files(&lib);
+                let _ = copy_library_to(&safety_path, &lib);
+                Err(e)
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Restore task failed: {e}"))?
+}
+
+#[tauri::command]
+pub(crate) fn delete_backup(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let backup = resolve_backup_entry(&app, &path)?;
+    fs::remove_dir_all(&backup).map_err(|e| {
+        coded(codes::DELETE_FAILED, format!("Cannot delete backup: {e}"))
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn prune_backups(app: tauri::AppHandle, keep: u32) -> Result<u32, String> {
+    let keep = keep.max(1) as usize;
+    let list = list_backups(app.clone())?;
+    let mut removed = 0u32;
+    for extra in list.into_iter().skip(keep) {
+        delete_backup(app.clone(), extra.path)?;
+        removed += 1;
+    }
+    Ok(removed)
 }
 
 /// Resolve configured default folder for new recordings (may be empty).

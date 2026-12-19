@@ -45,6 +45,10 @@ function messageForCode(code: string, sk: Messages): string | null {
     invalid_options: sk.errors.invalidOptions,
     cancelled: sk.errors.cancelled,
     unknown: sk.errors.unknown,
+    backup_missing: sk.errors.backupMissing,
+    backup_invalid: sk.errors.backupInvalid,
+    no_chapters: sk.errors.noChapters,
+    no_speech: sk.errors.noSpeech,
   }
   return map[code] ?? null
 }

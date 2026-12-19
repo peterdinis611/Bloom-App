@@ -111,6 +111,8 @@ Fronta beží v Rusti (`enqueue_exports` + `export_queue.rs`); FE len enqueue + 
 | `get_backup_directory` / `set_backup_directory` | `BackupDirectoryInfo` | Priečinok záloh |
 | `create_library_backup` | `BackupResult` | Kópia knižnice do `Bloom-YYYY-…` |
 | `list_backups` | `BackupEntry[]` | Nedávne zálohy |
+| `restore_library_backup` | `RestoreResult` | Obnova knižnice zo zálohy (najprv safety backup) |
+| `delete_backup` / `prune_backups` | — | Zmazanie / ponechanie N najnovších záloh |
 | `get_default_recording_folder` / `set_…` | `string` | Predvolený podpriečinok nahrávok |
 | `get_disk_space` | `DiskInfo` | Voľné miesto + veľkosť Bloom |
 | `list_monitors` | `MonitorInfo[]` | Fyzické displeje |
@@ -129,6 +131,7 @@ Fronta beží v Rusti (`enqueue_exports` + `export_queue.rs`); FE len enqueue + 
 | Príkaz | Popis |
 |--------|--------|
 | `list_recordings` | Všetky záznamy (najnovšie prvé) |
+| `search_recordings` | Filter podľa query / starred / folder / tag |
 | `get_library_stats` | Súhrn knižnice |
 | `get_recording` | Jeden záznam podľa ID |
 | `delete_recording` | Zmazanie video + sidecar |
@@ -158,6 +161,10 @@ Fronta beží v Rusti (`enqueue_exports` + `export_queue.rs`); FE len enqueue + 
 | `extract_audio` | WAV/MP3 vedľa zdroja |
 | `get_audio_peaks` | Waveform buckets 0–1 |
 | `detect_silence` | `silences` + `speech_ranges` |
+| `measure_loudness` | EBU R128 LUFS / LRA / true peak |
+| `make_speech_highlight` | Nová nahrávka bez ticha |
+| `get_encode_capabilities` | VideoToolbox / NVENC dostupnosť |
+| `export_recording_chapters` | `.srt` + YouTube chapters vedľa videa |
 
 ### Kurzor (`cursor.rs`)
 

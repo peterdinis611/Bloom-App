@@ -70,6 +70,90 @@ pub(crate) fn list_recordings(app: tauri::AppHandle) -> Result<Vec<RecordingEntr
     Ok(load_all_recordings(&dir))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct LibrarySearch {
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub starred_only: Option<bool>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
+fn entry_matches_query(entry: &RecordingEntry, q: &str) -> bool {
+    let needle = q.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    if entry.meta.title.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if entry.meta.notes.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if entry.meta.target_label.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if entry.meta.folder.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if entry.meta.filename.to_lowercase().contains(&needle) {
+        return true;
+    }
+    entry
+        .meta
+        .tags
+        .iter()
+        .any(|t| t.to_lowercase().contains(&needle))
+        || entry
+            .meta
+            .chapters
+            .iter()
+            .any(|c| c.title.to_lowercase().contains(&needle))
+}
+
+/// Server-side library filter (title / tags / notes / chapters / folder).
+#[tauri::command]
+pub(crate) fn search_recordings(
+    app: tauri::AppHandle,
+    search: LibrarySearch,
+) -> Result<Vec<RecordingEntry>, String> {
+    let dir = bloom_dir(&app)?;
+    let query = search.query.unwrap_or_default();
+    let folder = search
+        .folder
+        .map(|f| f.trim().replace('\\', "/"))
+        .filter(|f| !f.is_empty());
+    let tag = search
+        .tag
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty());
+    let starred_only = search.starred_only.unwrap_or(false);
+
+    Ok(load_all_recordings(&dir)
+        .into_iter()
+        .filter(|e| {
+            if starred_only && !e.meta.starred {
+                return false;
+            }
+            if let Some(ref f) = folder {
+                let meta_f = e.meta.folder.trim().replace('\\', "/");
+                if &meta_f != f {
+                    return false;
+                }
+            }
+            if let Some(ref t) = tag {
+                if !e.meta.tags.iter().any(|x| x.to_lowercase() == *t) {
+                    return false;
+                }
+            }
+            entry_matches_query(e, &query)
+        })
+        .collect())
+}
+
 /// Relative library folder paths that contain recordings (filesystem + meta.folder).
 #[tauri::command]
 pub(crate) fn list_library_folders(app: tauri::AppHandle) -> Result<Vec<String>, String> {

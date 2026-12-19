@@ -22,6 +22,10 @@ pub mod codes {
     pub const INVALID_OPTIONS: &str = "invalid_options";
     pub const CANCELLED: &str = "cancelled";
     pub const UNKNOWN: &str = "unknown";
+    pub const BACKUP_MISSING: &str = "backup_missing";
+    pub const BACKUP_INVALID: &str = "backup_invalid";
+    pub const NO_CHAPTERS: &str = "no_chapters";
+    pub const NO_SPEECH: &str = "no_speech";
 }
 
 #[derive(Debug, Clone, Serialize)]
